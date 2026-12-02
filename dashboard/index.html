@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perangkat | Worka Remote</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #101413; color: #eef4f1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { border-bottom: 1px solid #303a35; background: #171d1a; }
+  header div, main { max-width: 1152px; margin: auto; padding: 18px 24px; }
+  header strong { color: #9de8bb; }
+  main { padding-top: 32px; }
+  h1 { margin: 0; font-size: 26px; }
+  .top, .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; }
+  .toolbar { margin: 20px 0 12px; }
+  input, button { font: inherit; color: inherit; background: #1c2520; border: 1px solid #46554d; border-radius: 6px; padding: 7px 12px; }
+  input { flex: 1; min-width: 0; max-width: 372px; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { background: #293a30; }
+  button:disabled { opacity: .48; cursor: default; }
+  :focus-visible { outline: 2px solid #9de8bb; outline-offset: 3px; }
+  .table { overflow-x: auto; border: 1px solid #303a35; border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  th, td { padding: 12px 14px; border-bottom: 1px solid #303a35; overflow-wrap: anywhere; }
+  th { background: #171d1a; font-size: 13px; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td:last-child, th:last-child { text-align: right; }
+  .muted, #summary, #last-sync { color: #a9b8af; }
+  .online { color: #9de8bb; }
+  .remote { color: #b7f4ce; white-space: nowrap; }
+  #message { color: #ffb9aa; }
+  #message:empty { display: none; }
+  @media (max-width: 640px) { header div, main { padding-inline: 16px; } th, td { padding: 10px; } }
+</style>
+</head>
+<body>
+<header><div><strong>Worka Remote</strong></div></header>
+<main>
+  <div class="top"><h1>Perangkat</h1><span id="summary" role="status">Memuat...</span></div>
+  <div class="toolbar">
+    <input id="search" type="search" aria-label="Cari perangkat" placeholder="Cari nama, ID, atau OS">
+    <button id="refresh" type="button" title="Perbarui daftar perangkat" aria-label="Perbarui daftar perangkat">&#8635;</button>
+  </div>
+  <p id="message" role="alert"></p>
+  <div class="table" tabindex="0" role="region" aria-label="Daftar perangkat">
+    <table>
+      <thead><tr><th scope="col">Nama / ID</th><th scope="col">OS</th><th scope="col">Status</th><th scope="col">Versi</th><th scope="col">Tindakan</th></tr></thead>
+      <tbody id="devices"></tbody>
+    </table>
+  </div>
+  <p id="last-sync"></p>
+</main>
+<script>
+  const search = document.getElementById('search');
+  const refresh = document.getElementById('refresh');
+  const rows = document.getElementById('devices');
+  const message = document.getElementById('message');
+  const summary = document.getElementById('summary');
+  let agents = [];
+
+  async function request(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    return data;
+  }
+
+  function render() {
+    const term = search.value.trim().toLowerCase();
+    const filtered = agents.filter(agent => [agent.hostname, agent.agent_id, agent.os]
+      .some(value => String(value ?? '').toLowerCase().includes(term)));
+    rows.replaceChildren();
+    if (!filtered.length) {
+      const cell = rows.insertRow().insertCell();
+      cell.colSpan = 5;
+      cell.style.textAlign = 'left';
+      cell.textContent = term ? 'Tidak ada perangkat yang cocok.' : 'Tidak ada perangkat.';
+    }
+    for (const agent of filtered) {
+      const row = rows.insertRow();
+      const identity = row.insertCell();
+      const name = document.createElement('strong');
+      name.textContent = agent.hostname || 'Perangkat';
+      const id = document.createElement('div');
+      id.className = 'muted';
+      id.textContent = agent.agent_id;
+      identity.append(name, id);
+      row.insertCell().textContent = agent.os || '-';
+      const status = row.insertCell();
+      status.textContent = agent.online ? 'Online' : 'Offline';
+      status.className = agent.online ? 'online' : 'muted';
+      row.insertCell().textContent = agent.version || '-';
+      const remote = document.createElement('button');
+      remote.type = 'button';
+      remote.className = 'remote';
+      remote.textContent = 'Remote \u2197';
+      remote.disabled = !agent.online;
+      remote.setAttribute('aria-label', `Remote ${agent.hostname || agent.agent_id} di tab baru`);
+      remote.onclick = () => connect(agent.agent_id, remote);
+      row.insertCell().append(remote);
+    }
+  }
+
+  async function load() {
+    refresh.disabled = true;
+    message.textContent = '';
+    try {
+      const data = await request('/agents');
+      agents = data.agents.sort((a, b) => Number(b.online) - Number(a.online) ||
+        (a.hostname || a.agent_id).localeCompare(b.hostname || b.agent_id));
+      summary.textContent = `${agents.filter(agent => agent.online).length} online / ${agents.length} perangkat`;
+      document.getElementById('last-sync').textContent = `Diperbarui ${new Date().toLocaleTimeString('id-ID')}`;
+      render();
+    } catch (error) {
+      summary.textContent = 'Pembaruan gagal';
+      message.textContent = error.message || 'Daftar perangkat gagal dimuat.';
+    } finally {
+      refresh.disabled = false;
+    }
+  }
+
+  async function connect(id, button) {
+    message.textContent = '';
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) {
+      message.textContent = 'Browser memblokir tab viewer.';
+      return;
+    }
+    tab.opener = null;
+    button.disabled = true;
+    try {
+      const { url } = await request(`/agents/${encodeURIComponent(id)}/session`, {
+        method: 'POST', headers: { 'X-Worka-Dashboard': '1' }
+      });
+      tab.location.replace(url);
+    } catch (error) {
+      tab.close();
+      message.textContent = error.message || 'Sesi gagal dibuka.';
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  search.addEventListener('input', render);
+  refresh.addEventListener('click', load);
+  load();
+</script>
+</body>
+</html>

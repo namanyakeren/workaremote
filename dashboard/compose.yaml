@@ -1,0 +1,12 @@
+services:
+  dashboard:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-3000}:3000"
+    environment:
+      WORKA_RELAY_URL: ${WORKA_RELAY_URL:?Set WORKA_RELAY_URL}
+      WORKA_PANEL_KEY: ${WORKA_PANEL_KEY:?Set WORKA_PANEL_KEY}
+      DASHBOARD_USER: ${DASHBOARD_USER:?Set DASHBOARD_USER}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?Set DASHBOARD_PASSWORD}
