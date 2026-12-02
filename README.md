@@ -118,35 +118,14 @@ Tanpa password, setiap koneksi memunculkan dialog Terima/Tolak di mesin tujuan
 
 ## Dashboard mandiri (Docker)
 
-Dashboard menampilkan perangkat online/offline dan membuka viewer di tab baru
-lewat tombol **Remote**. Dashboard dan central panel bisa dipakai berdampingan
-dengan relay dan daftar agent yang sama. Agent yang sudah terdaftar tidak perlu
-didaftarkan ulang.
+Relay, dashboard, Nginx internal, dan Cloudflare Tunnel bisa dijalankan bersama
+dalam Docker Compose, termasuk di DiDocker. Ikuti [Panduan Deploy Cloudflare](DEPLOY.md)
+untuk pemetaan hostname, token tunnel, dan volume persisten. Dashboard menampilkan
+perangkat online/offline dan membuka viewer di tab baru lewat tombol **Remote**.
+Dashboard dan central panel memakai relay dan daftar agent yang sama.
 
-```bash
-cd dashboard
-cp .env.example .env
-```
-
-Isi `dashboard/.env` sebelum menjalankan Compose:
-
-| Variabel | Nilai |
-|---|---|
-| `WORKA_RELAY_URL` | URL relay yang dapat dijangkau container dashboard, misalnya `https://remote.perusahaan.com`. |
-| `WORKA_PANEL_KEY` | Kunci API yang sama dengan konfigurasi relay; disimpan di server dashboard. |
-| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | Kredensial login dashboard terpisah dari password remote tiap mesin. |
-| `DASHBOARD_PORT` | Port lokal dashboard, default `3000`. |
-
-```bash
-docker compose up -d --build
-```
-
-Buka `http://127.0.0.1:3000`. Untuk akses dari jaringan, pasang reverse proxy HTTPS
-ke port lokal dashboard, misalnya dengan hostname `dashboard.perusahaan.com`.
-Dashboard memakai HTTP Basic Auth; gunakan HTTPS untuk mengirim kredensial di
-jaringan. Pada relay, set `WORKA_PUBLIC_URL` ke URL publik yang bisa dibuka browser
-untuk viewer, misalnya `https://remote.perusahaan.com`. Password unattended tetap
-dimasukkan di viewer jika diminta.
+Kredensial dashboard terpisah dari password remote tiap mesin. Password unattended
+tetap dimasukkan di viewer jika diminta.
 
 ## Integrasi central panel
 
@@ -207,7 +186,7 @@ Token viewer sekali pakai dan kedaluwarsa 5 menit; link ditaruh di fragment
 Yang **tidak** ada: enkripsi end-to-end. Relay melihat tile dan input. Kalau itu
 masalah, jalankan relay di jaringan/perusahaan sendiri (memang itu desainnya).
 
-## Fitur 1.9.0 dan batasan
+## Fitur 1.3.0 dan batasan
 
 Tersedia pada jalur yang didukung:
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.0
+## 1.3.0
 
 Sembilan fitur baru di atas 0.1.0.
 
@@ -23,7 +23,8 @@ Sembilan fitur baru di atas 0.1.0.
 
 Perubahan lain:
 
-- Versi 1.9.0 pada workspace dan health endpoint.
+- Versi 1.3.0 pada workspace dan health endpoint.
+- Deployment Docker Compose untuk relay, dashboard, dan Cloudflare Tunnel.
 - Protokol menambahkan frame biner untuk file, audio, dan video.
 - Catatan: helper secure-desktop Windows, audio Windows, serta verifikasi runtime
   H.264/WebCodecs belum selesai; lihat batasan README.

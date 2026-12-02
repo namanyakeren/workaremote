@@ -1,12 +1,51 @@
 services:
+  relay:
+    build:
+      context: ${WORKA_BUILD_CONTEXT:-..}
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    environment:
+      WORKA_LISTEN: 0.0.0.0:8080
+      WORKA_PUBLIC_URL: ${WORKA_PUBLIC_URL:?Set WORKA_PUBLIC_URL}
+      WORKA_PANEL_KEY: ${WORKA_PANEL_KEY:?Set WORKA_PANEL_KEY}
+      WORKA_ENROLL: ${WORKA_ENROLL:?Set WORKA_ENROLL}
+      WORKA_STATE: /var/lib/worka/worka-state.json
+    volumes:
+      - relay-state:/var/lib/worka
+
   dashboard:
-    build: .
+    build:
+      context: ${WORKA_DASHBOARD_CONTEXT:-.}
     restart: unless-stopped
     init: true
-    ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-3000}:3000"
     environment:
-      WORKA_RELAY_URL: ${WORKA_RELAY_URL:?Set WORKA_RELAY_URL}
+      WORKA_RELAY_URL: http://relay:8080
       WORKA_PANEL_KEY: ${WORKA_PANEL_KEY:?Set WORKA_PANEL_KEY}
       DASHBOARD_USER: ${DASHBOARD_USER:?Set DASHBOARD_USER}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?Set DASHBOARD_PASSWORD}
+    depends_on:
+      - relay
+
+  nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - relay
+      - dashboard
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+      - --token
+      - ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - nginx
+
+volumes:
+  relay-state:

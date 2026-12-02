@@ -1,219 +1,100 @@
-# Panduan Deploy Worka Remote
+# Deploy Worka Remote di DiDocker dengan Cloudflare Tunnel
 
-Contoh ini memakai satu host Debian/Ubuntu dengan systemd. Relay berjalan sebagai
-layanan `worka-relay` pada `127.0.0.1:8080`. Dashboard berjalan di Docker Compose
-pada `127.0.0.1:3000`. Nginx menyediakan dua alamat publik:
+Relay, dashboard, Nginx internal, dan `cloudflared` berjalan di Docker Compose.
+Tidak perlu membuka inbound port di server, memasang Nginx di host, atau
+menerbitkan sertifikat TLS di container. `cloudflared` membuat koneksi keluar
+ke Cloudflare; Cloudflare menangani HTTPS publik lalu meneruskan request ke
+Nginx dalam stack. WebSocket agent dan viewer juga melewati tunnel.
 
-| Alamat contoh | Pemakai |
+## Hostname dan tunnel Cloudflare
+
+Di Cloudflare Zero Trust, buat **Cloudflare Tunnel** bertipe remotely-managed,
+lalu salin token tunnel. Tambahkan dua Public Hostname pada tunnel yang sama:
+
+| Public hostname | Service |
 | --- | --- |
-| `https://remote.perusahaan.com` | Agent, browser viewer, backend central panel, dan container dashboard |
-| `https://dashboard.perusahaan.com` | Operator dashboard |
+| `remote.perusahaan.com` | `http://nginx:80` |
+| `dashboard.perusahaan.com` | `http://nginx:80` |
 
-Ganti kedua hostname di seluruh contoh. Arahkan DNS ke server dan buka port TCP
-80 dan 443. Pastikan Docker Engine dan plugin Docker Compose tersedia untuk akun
-deploy. Jalankan perintah dari root checkout kecuali dinyatakan lain.
+Keduanya harus memakai service yang sama karena Nginx memilih relay atau dashboard
+berdasarkan hostname. Jangan arahkan hostname langsung ke container relay atau
+dashboard. Aktifkan WebSockets pada pengaturan Network tunnel Cloudflare. Browser
+dan agent menggunakan hostname `remote`; operator menggunakan hostname `dashboard`.
 
-## 1. Build dan jalankan relay
+## Deploy stack
 
-Pasang Rust melalui rustup untuk akun build. Checkout ini memin Rust 1.77.1.
-
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential nginx certbot curl openssl
-cargo build --locked --release -p worka-server
-sudo install -m 0755 target/release/worka-server /usr/local/bin/worka-server
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin worka-relay
-sudo install -d -m 0750 /etc/worka
-```
-
-`useradd` hanya diperlukan pada pemasangan pertama. Buat dua nilai acak untuk
-`WORKA_PANEL_KEY` dan `WORKA_ENROLL` dengan menjalankan `openssl rand -hex 32`
-dua kali. Buat `/etc/worka/relay.env` milik root dengan mode `0600`:
+Di DiDocker, buat application/stack Compose dari repository ini memakai
+`dashboard/compose.yaml`. Compose file memakai build context relatif ke repository
+checkout. Bila DiDocker menyalin Compose ke direktori terpisah atau tidak
+menyediakan seluruh repository sebagai build context, set dua environment
+tambahan berikut ke path absolut yang sesuai di server:
 
 ```dotenv
-WORKA_LISTEN=127.0.0.1:8080
+WORKA_BUILD_CONTEXT=/path/DiDocker/ke/workaremote
+WORKA_DASHBOARD_CONTEXT=/path/DiDocker/ke/workaremote/dashboard
+```
+
+Nginx juga memerlukan bind mount `dashboard/nginx.conf`; pastikan checkout
+repository tersedia di lokasi yang sama pada host Docker.
+
+Isi environment variables stack berikut. Jangan masukkan tanda kutip tambahan:
+
+```dotenv
 WORKA_PUBLIC_URL=https://remote.perusahaan.com
-WORKA_STATE=/var/lib/worka-relay/worka-state.json
-WORKA_PANEL_KEY=GANTI_DENGAN_KUNCI_API_ACAK
-WORKA_ENROLL=GANTI_DENGAN_TOKEN_ENROLL_ACAK
-```
-
-Gunakan kunci API yang sama pada relay, dashboard, dan backend central panel.
-Token enroll dipakai untuk memasang agent. Saat memindahkan relay yang sudah
-berjalan, pertahankan token enroll dan file state lama agar identitas agent tetap
-terdaftar. Letakkan state lama di path baru dengan pemilik `worka-relay`.
-
-Buat `/etc/systemd/system/worka-relay.service`:
-
-```ini
-[Unit]
-Description=Worka Remote relay
-After=network.target
-
-[Service]
-User=worka-relay
-EnvironmentFile=/etc/worka/relay.env
-StateDirectory=worka-relay
-StateDirectoryMode=0700
-UMask=0077
-ExecStart=/usr/local/bin/worka-server
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now worka-relay
-curl -fsS http://127.0.0.1:8080/api/v1/health
-```
-
-## 2. Siapkan HTTPS dan reverse proxy
-
-Buat direktori `sudo install -d -m 0755 /var/www/worka-acme`, lalu tempatkan blok
-berikut di `/etc/nginx/conf.d/worka.conf`. Untuk server yang sudah punya virtual
-host dengan hostname tersebut, gabungkan pengaturannya ke virtual host terkait.
-
-```nginx
-server {
-    listen 80;
-    server_name remote.perusahaan.com dashboard.perusahaan.com;
-    location ^~ /.well-known/acme-challenge/ { root /var/www/worka-acme; }
-    location / { return 301 https://$host$request_uri; }
-}
-```
-
-```bash
-sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload nginx
-sudo certbot certonly --webroot -w /var/www/worka-acme \
-  --cert-name worka-remote -d remote.perusahaan.com -d dashboard.perusahaan.com
-```
-
-Tambahkan blok berikut ke file Nginx yang sama:
-
-```nginx
-map $http_upgrade $worka_connection_upgrade {
-    default upgrade;
-    '' close;
-}
-
-server {
-    listen 443 ssl;
-    server_name remote.perusahaan.com;
-    ssl_certificate /etc/letsencrypt/live/worka-remote/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/worka-remote/privkey.pem;
-
-    location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $worka_connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_read_timeout 3600s;
-        proxy_buffering off;
-    }
-
-    location = /ws/viewer {
-        access_log off; # URL upgrade berisi token sesi.
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $worka_connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_read_timeout 3600s;
-        proxy_buffering off;
-    }
-}
-
-server {
-    listen 443 ssl;
-    server_name dashboard.perusahaan.com;
-    ssl_certificate /etc/letsencrypt/live/worka-remote/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/worka-remote/privkey.pem;
-
-    location / {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
-    }
-}
-```
-
-```bash
-sudo nginx -t && sudo systemctl reload nginx
-curl -fsS https://remote.perusahaan.com/api/v1/health
-```
-
-Buat `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx` agar Nginx memuat
-sertifikat baru setelah Certbot memperbaruinya:
-
-```sh
-#!/bin/sh
-set -e
-nginx -t
-systemctl reload nginx
-```
-
-```bash
-sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
-sudo systemctl enable --now certbot.timer
-sudo certbot renew --dry-run
-```
-
-## 3. Jalankan dashboard Docker
-
-```bash
-cd dashboard
-test -e .env || install -m 0600 .env.example .env
-```
-
-Isi `dashboard/.env` dengan nilai deployment:
-
-```dotenv
-WORKA_RELAY_URL=https://remote.perusahaan.com
-WORKA_PANEL_KEY=GANTI_DENGAN_KUNCI_API_RELAY_YANG_SAMA
+WORKA_PANEL_KEY=nilai_acak_panjang_untuk_API
+WORKA_ENROLL=nilai_acak_berbeda_untuk_enrollment
 DASHBOARD_USER=operator
-DASHBOARD_PASSWORD=GANTI_DENGAN_PASSWORD_DASHBOARD_UNIK
-DASHBOARD_PORT=3000
+DASHBOARD_PASSWORD=password_dashboard_unik
+CLOUDFLARE_TUNNEL_TOKEN=token_dari_Cloudflare_Zero_Trust
 ```
 
-`WORKA_RELAY_URL` harus bisa diakses dari container. `127.0.0.1` di dalam
-container menunjuk ke container itu sendiri. `WORKA_PUBLIC_URL` di relay adalah
-alamat viewer yang harus bisa dibuka browser. Jika mengubah `DASHBOARD_PORT`,
-sesuaikan juga port di konfigurasi Nginx. Dashboard memakai HTTP Basic Auth dan
-memiliki akses ke semua agent pada relay tersebut.
+Buat dua secret acak terpisah dengan `openssl rand -hex 32` sebelum mengisi
+`WORKA_PANEL_KEY` dan `WORKA_ENROLL`. `WORKA_PANEL_KEY` yang sama dipasang di
+backend central panel. Gunakan `WORKA_ENROLL` untuk enroll agent baru. Tandai
+semua environment tersebut sebagai secret/protected variables di DiDocker jika
+fitur itu tersedia.
 
-```bash
-docker compose config --quiet
-docker compose up -d --build
-docker compose ps
-```
+Deploy stack. Pastikan service `relay`, `dashboard`, `nginx`, dan `cloudflared`
+berstatus running. Dashboard mengakses relay dengan nama service internal
+`relay`; jangan set alamat tersebut ke `localhost`. Nginx internal merutekan
+`remote.perusahaan.com` ke relay dan `dashboard.perusahaan.com` ke dashboard.
 
-## 4. Verifikasi akses
+## Verifikasi
 
-1. Buka `https://dashboard.perusahaan.com` dan login dengan kredensial dashboard.
-2. Pastikan satu agent tampil **Online**. Untuk agent baru, enroll menggunakan URL
-   relay publik dan `WORKA_ENROLL`; lihat [pemasangan agent](README.md#memasang-agent).
-3. Klik **Remote**. Viewer terbuka di tab baru pada domain relay. Terima sesi di
-   mesin tujuan atau masukkan password unattended, lalu uji tampilan dan input.
-4. Untuk central panel, gunakan URL relay dan kunci API yang sama di backend panel.
-   Lihat [integrasi central panel](README.md#integrasi-central-panel).
+1. Dari luar server, buka `https://remote.perusahaan.com/api/v1/health`; respons
+   harus berisi `"ok":true`.
+2. Buka `https://dashboard.perusahaan.com`, login, dan pastikan agent online
+   terlihat.
+3. Klik **Remote**. Viewer harus terbuka di tab baru pada hostname `remote` dan
+   WebSocket viewer tersambung.
+4. Uji agent dari jaringan lain. Atur URL relay agent ke
+   `wss://remote.perusahaan.com/ws/agent` dan enrollment token ke nilai
+   `WORKA_ENROLL`.
+5. Untuk central panel, backend mengirim request API ke
+   `https://remote.perusahaan.com` memakai Bearer `WORKA_PANEL_KEY`.
 
-| Gejala | Cek |
-| --- | --- |
-| Nginx `502` saat membuka dashboard | `docker compose ps` dan `docker compose logs --tail=100 dashboard` dari folder `dashboard/`. |
-| Dashboard tampil, tetapi daftar perangkat gagal | Cek URL relay dari jaringan Docker, sertifikat TLS, dan kecocokan `WORKA_PANEL_KEY`. |
-| Viewer tidak bisa tersambung | Cek `WORKA_PUBLIC_URL`, penerusan WebSocket untuk `/ws/agent` dan `/ws/viewer`, dan `sudo journalctl -u worka-relay -n 100`. |
+## Batas Cloudflare dan troubleshooting
 
-## Update dan backup
+- Dashboard ini menggunakan HTTP Basic Auth tambahan. Jika memakai Cloudflare
+  Access, buat Access application untuk `dashboard.perusahaan.com`; jangan
+  menerapkan interstitial login Access pada hostname relay karena agent memakai
+  WebSocket langsung.
+- Browser viewer, endpoint panel, dan enrollment agent tersedia melalui hostname
+  `remote`; batasi aksesnya dengan kebijakan Cloudflare yang kompatibel dengan
+  WebSocket dan agent. Jangan aktifkan cache untuk endpoint API atau WebSocket.
+- Untuk koneksi remote interaktif, periksa batas durasi koneksi WebSocket dan
+  kebijakan proxy Cloudflare pada plan/account yang digunakan. Tunnel mendukung
+  WebSocket, tetapi tetap bergantung pada batas layanan Cloudflare.
+- Jika hostname gagal, periksa public-hostname mapping, tunnel token, dan log
+  `cloudflared`. Jika daftar agent gagal, periksa `WORKA_PANEL_KEY`. Jika viewer
+  gagal tersambung, pastikan agent dapat membuat koneksi keluar ke
+  `remote.perusahaan.com` dan WebSockets aktif di tunnel.
 
-Sebelum update, backup `/etc/worka/relay.env` dan
-`/var/lib/worka-relay/worka-state.json` di lokasi yang aksesnya terbatas. Setelah
-mengambil versi baru, ulangi build dan pemasangan binary, kemudian jalankan
-`sudo systemctl restart worka-relay`. Untuk dashboard, jalankan kembali
-`docker compose up -d --build` dari folder `dashboard/` tanpa menimpa `.env`.
-Restart relay memutus sesi remote yang sedang berjalan.
+## Data dan pembaruan
+
+Named volume `relay-state` menyimpan registrasi dan secret agent. Pastikan volume
+ini dipertahankan saat redeploy; jangan menjalankan `docker compose down -v`.
+Backup volume melalui mekanisme backup DiDocker. Simpan juga salinan environment
+secrets di password manager yang dapat dipulihkan. Saat memindahkan relay lama,
+pulihkan state relay dan gunakan token enrollment sebelumnya agar agent tidak
+perlu didaftarkan ulang.
