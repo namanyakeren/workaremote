@@ -118,11 +118,11 @@ Tanpa password, setiap koneksi memunculkan dialog Terima/Tolak di mesin tujuan
 
 ## Dashboard mandiri (Docker)
 
-Relay, dashboard, Nginx internal, dan Cloudflare Tunnel bisa dijalankan bersama
-dalam Docker Compose, termasuk di DiDocker. Ikuti [Panduan Deploy Cloudflare](DEPLOY.md)
-untuk pemetaan hostname, token tunnel, dan volume persisten. Dashboard menampilkan
-perangkat online/offline dan membuka viewer di tab baru lewat tombol **Remote**.
-Dashboard dan central panel memakai relay dan daftar agent yang sama.
+Relay dan dashboard berjalan dalam Docker Compose dengan port host yang bisa
+dikustom. Instalasi `cloudflared` pada host dapat diarahkan ke port tersebut untuk
+setiap subdomain. Ikuti [Panduan Deploy Cloudflare](DEPLOY.md) untuk pemetaan
+hostname dan volume persisten. Dashboard membuka viewer di tab baru lewat tombol
+**Remote**; dashboard dan central panel memakai relay serta daftar agent yang sama.
 
 Kredensial dashboard terpisah dari password remote tiap mesin. Password unattended
 tetap dimasukkan di viewer jika diminta.
