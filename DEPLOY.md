@@ -6,6 +6,11 @@ menerbitkan sertifikat TLS di container. `cloudflared` membuat koneksi keluar
 ke Cloudflare; Cloudflare menangani HTTPS publik lalu meneruskan request ke
 Nginx dalam stack. WebSocket agent dan viewer juga melewati tunnel.
 
+Secara default tidak ada port host yang dipublikasikan, sehingga tidak bentrok
+dengan aplikasi lain di server. Jika perlu mempublikasikan Nginx ke host, gunakan
+override `dashboard/compose.ports.yaml`; variabel `HTTP_PORT` dan `HTTPS_PORT`
+menentukan port host, sedangkan port internal Nginx tetap `80` dan `443`.
+
 ## Hostname dan tunnel Cloudflare
 
 Di Cloudflare Zero Trust, buat **Cloudflare Tunnel** bertipe remotely-managed,
@@ -58,6 +63,18 @@ Deploy stack. Pastikan service `relay`, `dashboard`, `nginx`, dan `cloudflared`
 berstatus running. Dashboard mengakses relay dengan nama service internal
 `relay`; jangan set alamat tersebut ke `localhost`. Nginx internal merutekan
 `remote.perusahaan.com` ke relay dan `dashboard.perusahaan.com` ke dashboard.
+
+Untuk menambahkan port Nginx ke host, set misalnya `HTTP_PORT=18080` dan
+`HTTPS_PORT=18443` sebagai environment variables lalu deploy Compose dengan kedua
+file:
+
+```bash
+docker compose -f compose.yaml -f compose.ports.yaml up -d
+```
+
+Mapping menjadi `18080:80` dan `18443:443`. Tanpa override tersebut tidak ada
+port host yang dibuka; Cloudflare Tunnel tetap mengakses Nginx melalui network
+internal Compose.
 
 ## Verifikasi
 
